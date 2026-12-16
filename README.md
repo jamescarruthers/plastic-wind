@@ -29,12 +29,13 @@ so the joint is smooth.
   clamp ring, a side blow tube, and either a printed nozzle or the inlet pipe
   itself as an adjustable nozzle. The membrane can face up the instrument or
   forwards, the same way as the finger holes. Facing forwards, the bore turns
-  behind the chamber into a forward nozzle, the blow tube points back towards
-  the player, and the mouthpiece prints in two glued halves with a pointed
-  (lemon) chamber so neither half needs supports. The blow tube can angle up
-  at 45° or run flat; facing up, a flat tube sits low enough to clear the
-  clamp ring and has a 45° keel and a pointed bore roof so it prints without
-  supports.
+  behind the chamber into a forward nozzle and the blow tube points up the
+  instrument or tilts back at 45°. That mouthpiece prints in one piece on its
+  flat back with the rim uppermost, so the rim and the nozzle tip, the faces
+  the latex touches, are unbroken loops in single layers; with no inlet pipe a
+  short printed tube joins it to the body. Facing up, the blow tube angles up
+  at 45° or runs straight out of the side below the clamp ring (the straight
+  tube needs support under it).
 
 **Inlet.** Sockets (or spigots) sized for UK/EU and US copper pipe, 21.5 mm
 overflow pipe, waste pipe, conduit and PVC, or a custom size. The pipe can be

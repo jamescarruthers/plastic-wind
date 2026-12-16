@@ -195,10 +195,7 @@ export function buildMouthpiece(M: ManifoldToplevel, res: Resolved, keep: Keep):
     const mb = mp.membrane;
     const wall = mb.wall;
     const chOuter = mb.innerR + wall;
-    if (mb.facing === 'front') {
-      parts.push(...frontMembrane(M, res, keep, { solids, cavities, z0, outletOuter, seg }));
-      return { parts, pipeTopZ };
-    }
+    if (mb.facing === 'front') return frontMembrane(M, res, keep, { z0, outletOuter, seg });
     let zFloor: number;
     if (mb.pipeThrough) {
       // Sleeve that the pipe slides through; the pipe end is the nozzle.
@@ -237,9 +234,10 @@ export function buildMouthpiece(M: ManifoldToplevel, res: Resolved, keep: Keep):
     const tubeBoreR = 3.8;
     if (d.blowTube === 'flat') {
       // Level blow tube, straight out of the side. It sits low, so its top
-      // clears the clamp ring and the rubber-band groove. To print standing
-      // without supports, the outside has a 45° keel underneath and the bore
-      // a pointed roof of the same area as the round bore.
+      // clears the clamp ring and the rubber-band groove. The outside has a
+      // 45° keel underneath and the bore a pointed roof of the same area as
+      // the round bore, but the keel's ridge still starts in mid-air: it
+      // needs a line of support under it.
       const zc = Math.min(zBase + mb.chamberDepth * 0.35, zRim - 6.5 - tubeR);
       const drop = boreProfile('drop', seg);
       // Extrude along local z, then turn so local z -> +x, local x -> -z and
@@ -269,9 +267,11 @@ export function buildMouthpiece(M: ManifoldToplevel, res: Resolved, keep: Keep):
       role: 'mouthpiece',
       m: body,
       previewZ: 0,
-      note: mb.pipeThrough
-        ? 'Stretch latex over the rim and clamp it. Slide the pipe up until it presses into the latex.'
-        : `Stretch a piece of latex glove over the rim so it presses on the nozzle (${mb.protrusion} mm proud). Clamp with the ring or a rubber band.`,
+      note:
+        (d.blowTube === 'flat' ? 'Print with support under the blow tube. ' : '') +
+        (mb.pipeThrough
+          ? 'Stretch latex over the rim and clamp it. Slide the pipe up until it presses into the latex.'
+          : `Stretch a piece of latex glove over the rim so it presses on the nozzle (${mb.protrusion} mm proud). Clamp with the ring or a rubber band.`),
     });
     // Clamp ring for the latex.
     const ringIn = chOuter + 0.45;
@@ -286,110 +286,165 @@ export function buildMouthpiece(M: ManifoldToplevel, res: Resolved, keep: Keep):
  * Membrane facing forwards (local -y, which the assembly turns to face the
  * same way as the finger holes). The bore rises from the outlet behind the
  * chamber, turns forwards and runs out through the back wall as the nozzle.
- * The blow tube leaves the top of the chamber towards the player.
  *
- * A chamber lying on its side cannot print standing, so this mouthpiece is
- * split down its middle (the plane x = 0, which holds every axis) and each
- * half prints cut face down. The chamber has a lemon section, pointed at
- * ±x, so neither half has a flat roof; the small bores stay round.
+ * It prints in one piece on its back (the plane y = yBed), with the chamber
+ * axis upright, so the rim and the nozzle tip, the two faces the latex
+ * touches, are each laid down as unbroken loops in single layers. Everything
+ * else is shaped to print that way without supports: the outlet and riser
+ * have flat backs, the level socket and bore have flat-topped roofs, a cone
+ * carries the chamber, and a web carries the blow tube down to the bed.
  */
 function frontMembrane(
   M: ManifoldToplevel,
   res: Resolved,
   keep: Keep,
-  o: { solids: Manifold[]; cavities: Manifold[]; z0: number; outletOuter: number; seg: number },
-): LocalPart[] {
+  o: { z0: number; outletOuter: number; seg: number },
+): { parts: LocalPart[]; pipeTopZ: number } {
   const { Manifold, CrossSection } = M;
   const d = res.d;
   const mp = res.mouthpiece;
   const mb = mp.membrane!;
-  const { solids, cavities, seg } = o;
+  const { seg } = o;
+  const sd = mp.outletDepth;
   const chOuter = mb.innerR + mb.wall;
   const { zc, yRim, yBack } = mb;
   const boreR = mb.nozzleR;
   const no = mb.nozzleR + mb.nozzleWall;
   const yTip = yRim - mb.protrusion;
-
-  // Lemon section in the x-z plane, pointed at ±x.
-  const lemon = boreProfile('lemon', seg * 2).pts;
-  const lemonCs = (r: number) => keep(new CrossSection([lemon.map(([u, v]) => [v * r, u * r] as [number, number])], 'NonZero'));
-  const circleCs = (r: number) => keep(CrossSection.circle(r, seg));
-  // Prism along y from y0 to y1, centred on (x = 0, z = zc): extrude runs
-  // along +z; rotating about x by 90° sends it along -y.
-  const prismY = (cs: CrossSection, y0: number, y1: number) =>
-    keep(keep(keep(Manifold.extrude(cs, y1 - y0)).rotate([90, 0, 0])).translate([0, y1, zc]));
-  const ball = (r: number) => keep(keep(Manifold.sphere(r, seg)).translate([0, 0, zc]));
-
-  // ---- Riser and elbow, behind the chamber.
   const rr = Math.max(o.outletOuter, boreR + mb.wall);
-  solids.push(keep(keep(Manifold.cylinder(zc - o.z0 + 0.5, rr, rr, seg)).translate([0, 0, o.z0 - 0.5])));
-  solids.push(ball(rr));
-  solids.push(prismY(circleCs(rr), yBack, 0));
-  cavities.push(keep(keep(Manifold.cylinder(zc + 1, boreR, boreR, seg)).translate([0, 0, -1])));
-  cavities.push(ball(boreR));
-  cavities.push(prismY(circleCs(boreR), yTip - 1, 0));
+  const yBed = rr;
+  const yFloor = yBack + mb.base; // underside of the chamber
 
-  // ---- Chamber, rim and nozzle.
-  solids.push(prismY(lemonCs(chOuter), yRim, yBack + mb.base));
-  cavities.push(prismY(lemonCs(mb.innerR), yRim - 1, yBack));
-  // Round over the rim so the latex is not cut.
-  const bevel = keep(Manifold.hull([prismY(lemonCs(chOuter), yRim + 0.8, yRim + 0.81), prismY(lemonCs(chOuter - 0.8), yRim - 0.01, yRim)]));
-  // Only the outer edge: the nozzle tip stands proud of the rim inside it.
-  cavities.push(keep(keep(prismY(lemonCs(chOuter + 3), yRim - 1, yRim + 0.8).subtract(bevel)).subtract(prismY(lemonCs(chOuter - 0.8), yRim - 1.1, yRim + 0.9))));
+  // Sections in the x-y plane, for pieces that run along z. Print-up is -y.
+  // A round with straight sides down to the bed.
+  const tombstone = (r: number) =>
+    keep(CrossSection.union([keep(CrossSection.circle(r, seg)), keep(new CrossSection([[[-r, 0], [r, 0], [r, yBed], [-r, yBed]]], 'NonZero'))]));
+  // A round hole lying level sags at the top. This roof rises at 45° from
+  // the round and is bridged flat 0.3 mm above it, which leaves no more
+  // gap round a pipe than the fit clearance does.
+  const flatTop = (r: number) => {
+    const t = r * Math.SQRT1_2;
+    const top = r + 0.3;
+    const u = r * Math.SQRT2 - top;
+    return keep(CrossSection.union([keep(CrossSection.circle(r, seg)), keep(new CrossSection([[[t, -t], [-t, -t], [-u, -top], [u, -top]]], 'NonZero'))]));
+  };
+  const alongZ = (cs: CrossSection, z0: number, z1: number) => keep(keep(Manifold.extrude(cs, z1 - z0)).translate([0, 0, z0]));
+  // Cylinder or cone along y, from y0 (radius r0) to y1 > y0 (radius r1),
+  // on the chamber's axis.
+  const alongY = (r0: number, r1: number, y0: number, y1: number, zAt = zc) =>
+    keep(keep(keep(Manifold.cylinder(y1 - y0, r1, r0, seg * 2)).rotate([90, 0, 0])).translate([0, y1, zAt]));
+
+  const solids: Manifold[] = [];
+  const cavities: Manifold[] = [];
+
+  // ---- Outlet socket and riser, lying on the bed.
+  solids.push(alongZ(tombstone(o.outletOuter), 0, o.z0));
+  solids.push(alongZ(tombstone(rr), o.z0 - 0.5, zc));
+  cavities.push(alongZ(flatTop(mp.outletOuterR), -1, sd));
+  cavities.push(alongZ(flatTop(boreR), -1, zc));
+  cavities.push(keep(keep(Manifold.sphere(boreR, seg)).translate([0, 0, zc])));
+
+  // ---- Cone from the bed up to the chamber, no steeper than 45°.
+  const rFoot = Math.max(rr, chOuter - (yBed - yFloor) + 0.5);
+  solids.push(alongY(chOuter, rFoot, yFloor - 0.01, yBed));
+
+  // ---- Chamber and rim.
+  solids.push(alongY(chOuter, chOuter, yRim, yFloor));
+  cavities.push(alongY(mb.innerR, mb.innerR, yRim - 1, yBack));
+  // Round over the outside of the rim so the latex is not cut.
+  cavities.push(
+    keep(
+      keep(alongY(chOuter + 3, chOuter + 3, yRim - 1, yRim + 0.8).subtract(alongY(chOuter - 0.8, chOuter, yRim, yRim + 0.81))).subtract(
+        alongY(chOuter - 0.8, chOuter - 0.8, yRim - 1.1, yRim + 0.01),
+      ),
+    ),
+  );
   // Rubber-band groove behind the rim.
-  cavities.push(keep(prismY(lemonCs(chOuter + 5), yRim + 2.5, yRim + 4.5).subtract(prismY(lemonCs(chOuter - 0.9), yRim + 2.4, yRim + 4.6))));
+  cavities.push(keep(alongY(chOuter + 5, chOuter + 5, yRim + 2.5, yRim + 4.5).subtract(alongY(chOuter - 0.9, chOuter - 0.9, yRim + 2.4, yRim + 4.6))));
   // The nozzle stands inside the chamber: added after the chamber is cut.
-  const nozzle = [
-    prismY(circleCs(no), yTip + 0.6, yBack + 0.5),
-    keep(keep(keep(Manifold.cylinder(0.6, no, no - 0.5, seg)).rotate([90, 0, 0])).translate([0, yTip + 0.6, zc])),
-  ];
-  const nozzleBore = prismY(circleCs(boreR), yTip - 1, 0);
+  const nozzle = [alongY(no, no, yTip + 0.6, yBack + 0.5), alongY(no - 0.5, no, yTip, yTip + 0.6)];
+  const nozzleBore = alongY(boreR, boreR, yTip - 1, 0);
 
-  // ---- Blow tube, from the top of the chamber back towards the player:
-  // rising at 45°, or level. It starts above the nozzle and far enough back
-  // to clear the clamp ring.
+  // ---- Blow tube, out of the top of the chamber towards the player:
+  // straight up the instrument, or tilted back at 45°. Either way it lies
+  // level or slopes down as printed, so a web carries it to the bed. It
+  // sits far enough back to clear the clamp ring.
   const tubeR = 5.5;
   const tubeBoreR = 3.8;
+  const sy = Math.max(yRim + 6.5 + tubeR, yBack - tubeBoreR - 0.5);
+  const sz = zc + mb.innerR - 2;
   const angled = d.blowTube !== 'flat';
-  const sy = yRim + mb.chamberDepth * 0.6;
-  const sz = zc + Math.max(mb.innerR * 0.5, no + 3.5);
-  const len = angled ? 30 : rr + 15 - sy;
-  const tube = (r: number, l: number, back: number) => {
-    const t = keep(keep(Manifold.cylinder(l, r, r, seg)).rotate([angled ? -45 : -90, 0, 0]));
-    const k = angled ? Math.SQRT1_2 : 1;
-    return keep(t.translate([0, sy - back * (angled ? Math.SQRT1_2 : 1), sz - back * (angled ? k : 0)]));
-  };
-  solids.push(tube(tubeR, len, 0));
-  cavities.push(tube(tubeBoreR, len + 2, 1));
+  const k = angled ? Math.SQRT1_2 : 0; // how fast the tube drops towards the bed
+  const c = angled ? Math.SQRT1_2 : 1;
+  // Keep the end of an angled tube 2 mm clear of the bed.
+  const len = angled ? Math.max(12, Math.min(30, (yBed - 2 - sy) / k - tubeR)) : chOuter - mb.innerR + 2 + 22;
+  const tube = (r: number, l: number, start: number) =>
+    keep(keep(keep(Manifold.cylinder(l, r, r, seg)).rotate([angled ? -45 : 0, 0, 0])).translate([0, sy + start * k, sz + start * c]));
+  const end = [sy + len * k, sz + len * c]; // centre of the tube's end, (y, z)
+  // The web: the tube joined to a narrow strip on the bed beneath it, then
+  // cut off square with the tube's end.
+  const strip = keep(keep(Manifold.cube([3, 0.2, end[1] - zc], false)).translate([-1.5, yBed - 0.2, zc]));
+  const web = keep(keep(Manifold.hull([tube(tubeR, len, 0), strip])).trimByPlane([0, -k, -c], -(k * end[0] + c * end[1])));
+  solids.push(web);
+  // A level bore gets the flat-topped roof; one sloping at 45° needs none.
+  cavities.push(angled ? tube(tubeBoreR, len + 2, -1) : keep(alongZ(flatTop(tubeBoreR), sz - 1, sz + len + 1).translate([0, sy, 0])));
 
   let body = keep(keep(Manifold.union(solids)).subtract(keep(Manifold.union(cavities))));
   body = keep(keep(Manifold.union([body, ...nozzle])).subtract(nozzleBore));
-  // Halves: +x and -x, each turned cut face down.
-  const halfA = keep(keep(body.trimByPlane([1, 0, 0], 0)).rotate([0, -90, 0]));
-  const halfB = keep(keep(body.trimByPlane([-1, 0, 0], 0)).rotate([0, 90, 0]));
-  const glue = 'Glue the halves with the rim and outlet lined up, and sand the rim smooth across the joint.';
-  const ringCs = keep(keep(lemonCs(chOuter).offset(0.45 + 2.4, 'Miter', 4)).subtract(keep(lemonCs(chOuter).offset(0.45, 'Miter', 4))));
-  return [
+  // As printed: on its back, rim uppermost.
+  const printed = keep(keep(body.rotate([-90, 0, 0])).translate([0, 0, yBed]));
+
+  const parts: LocalPart[] = [
     {
       name: 'Membrane mouthpiece',
       role: 'mouthpiece',
       m: body,
       previewZ: 0,
-      note: `Membrane faces forwards. Stretch a piece of latex glove over the rim so it presses on the nozzle (${mb.protrusion} mm proud). Clamp with the ring or a rubber band.`,
       printAs: [
-        { name: 'Membrane mouthpiece half 1/2', m: halfA, note: `Print cut face down. ${glue}` },
-        { name: 'Membrane mouthpiece half 2/2', m: halfB, note: `Print cut face down. ${glue}` },
+        {
+          name: 'Membrane mouthpiece',
+          m: printed,
+          note: `Print on its flat back, rim uppermost, without supports. The rim and nozzle tip are the last layers, so they come out smooth. Stretch a piece of latex glove over the rim so it presses on the nozzle (${mb.protrusion} mm proud). Clamp with the ring or a rubber band.`,
+        },
       ],
     },
-    {
-      name: 'Membrane clamp ring',
-      role: 'accessory',
-      m: keep(Manifold.extrude(ringCs, 7)),
-      previewZ: 0,
-      preview: prismY(ringCs, yRim - 1, yRim + 6),
-      note: 'Print flat. Press over the latex and rim.',
-    },
   ];
+  // Clamp ring for the latex.
+  const ringIn = chOuter + 0.45;
+  const ring = (y0: number, y1: number, at: number) => keep(alongY(ringIn + 2.4, ringIn + 2.4, y0, y1, at).subtract(alongY(ringIn, ringIn, y0 - 1, y1 + 1, at)));
+  parts.push({
+    name: 'Membrane clamp ring',
+    role: 'accessory',
+    m: keep(keep(Manifold.cylinder(7, ringIn + 2.4, ringIn + 2.4, seg * 2)).subtract(keep(keep(Manifold.cylinder(9, ringIn, ringIn, seg * 2)).translate([0, 0, -1])))),
+    previewZ: 0,
+    preview: ring(yRim - 1, yRim + 6, zc),
+    note: 'Press over the latex and rim.',
+  });
+  // With no inlet pipe, a printed tube joins the mouthpiece to the body.
+  let pipeTopZ = sd;
+  if (mb.stub) {
+    const st = mb.stub;
+    const lead = 0.6; // chamfer on each end, so it starts into the sockets
+    const tubeM = keep(
+      keep(
+        Manifold.union([
+          keep(Manifold.cylinder(lead, st.r - lead, st.r, seg)),
+          keep(keep(Manifold.cylinder(st.length - 2 * lead, st.r, st.r, seg)).translate([0, 0, lead])),
+          keep(keep(Manifold.cylinder(lead, st.r, st.r - lead, seg)).translate([0, 0, st.length - lead])),
+        ]),
+      ).subtract(keep(keep(Manifold.cylinder(st.length + 2, st.boreR, st.boreR, seg)).translate([0, 0, -1]))),
+    );
+    parts.push({
+      name: 'Mouthpiece joining tube',
+      role: 'accessory',
+      m: tubeM,
+      previewZ: -sd,
+      note: 'Print standing. Push one end into the mouthpiece socket and the other into the body.',
+    });
+    // The body socket's bottom, where the tube starts.
+    pipeTopZ = -sd;
+  }
+  return { parts, pipeTopZ };
 }
 
 /** Extrude a polygon given in (z, y) across x, centred on x = 0. */
