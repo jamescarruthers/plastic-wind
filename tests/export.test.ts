@@ -178,6 +178,51 @@ describe('pipe run with printed U-bends', () => {
     }
   });
 
+  // Push a length of pipe into each socket, down to its bottom. If the
+  // joints seal, the fitting and pipes together make one tube: one way
+  // through. Any other way out past a pipe adds to the count.
+  it.each([
+    ['one piece, 22 mm copper, round tube', P('clarinet', 'bass', { ...one, pipeLengthMode: 'auto', pipeBends: 1 })],
+    ['one piece, overflow pipe', P('crumhorn', 'greatbass', { ...one, pipeLengthMode: 'auto', pipeBends: 1 })],
+    ['one piece, rounded blocks', P('clarinet', 'bass', { ...one, pipeLengthMode: 'auto', pipeBends: 1, bodyStyle: 'rounded' })],
+    ['halves, 22 mm copper', P('clarinet', 'bass', { pipeLengthMode: 'auto', pipeBends: 1 })],
+    ['halves, slab', P('clarinet', 'bass', { pipeLengthMode: 'auto', pipeBends: 1, bodyStyle: 'slab' })],
+    ['halves, pointed bore', P('clarinet', 'bass', { pipeLengthMode: 'auto', pipeBends: 1, boreShape: 'teardrop' })],
+  ])('sockets seal round the pipe: %s', async (_l, d) => {
+    const g = await generate(null, d);
+    const kept: { delete(): void }[] = [];
+    const keep = <T extends { delete(): void }>(m: T) => (kept.push(m), m);
+    const { buildUBend } = await import('../src/geometry/ubend');
+    const ub = buildUBend(M, g.res, keep);
+    const b = g.res.pipeBend!;
+    const { od, id_ } = g.res.pipe;
+    const depth = d.socketDepth;
+    const pipeAt = (x: number) => {
+      const len = depth + 10;
+      const tube = keep(keep(M.Manifold.cylinder(len, od / 2, od / 2, 96)).subtract(keep(keep(M.Manifold.cylinder(len + 2, id_ / 2, id_ / 2, 96)).translate([0, 0, -1]))));
+      // Built along +z; turn it to run from the socket bottom down to
+      // y = -len. Solids that only touch stay separate, so the pipe end
+      // presses 0.02 mm into the seat.
+      return keep(keep(tube.rotate([90, 0, 0])).translate([x, 0.02, 0]));
+    };
+    // The fitting alone is one solid with one way through.
+    expect(ub.decompose().length).toBe(1);
+    expect(ub.genus()).toBe(1);
+    const pipes = [pipeAt(0), pipeAt(2 * b.R)];
+    // The pipes go in without cutting into the fitting, and each rests on
+    // a seat that runs all the way round its end.
+    const endArea = (Math.PI * (od * od - id_ * id_)) / 4;
+    for (const q of pipes) {
+      const bite = keep(ub.intersect(q)).volume();
+      expect(bite).toBeLessThan(0.02 * endArea * 1.05);
+      expect(bite).toBeGreaterThan(0.02 * endArea * 0.9);
+    }
+    const joined = keep(M.Manifold.union([ub, ...pipes]));
+    expect(joined.decompose().length).toBe(1);
+    expect(joined.genus()).toBe(1);
+    kept.forEach((m) => m.delete());
+  });
+
   it('drops bends that leave pieces too short to reach both sockets', async () => {
     const g = await generate(null, P('clarinet', 'bb', { pipeLengthMode: 'auto', pipeBends: 6 }));
     const run = g.res.pipeRun!;

@@ -4,7 +4,7 @@
 import type { CrossSection, Manifold } from 'manifold-3d';
 import type { ManifoldToplevel } from './manifold';
 import type { Resolved } from '../model/derive';
-import { boreProfile } from './profile';
+import { boreProfile, flatTopOutline } from './profile';
 
 export interface LocalPart {
   name: string;
@@ -319,15 +319,9 @@ function frontMembrane(
   // A round with straight sides down to the bed.
   const tombstone = (r: number) =>
     keep(CrossSection.union([keep(CrossSection.circle(r, seg)), keep(new CrossSection([[[-r, 0], [r, 0], [r, yBed], [-r, yBed]]], 'NonZero'))]));
-  // A round hole lying level sags at the top. This roof rises at 45° from
-  // the round and is bridged flat 0.3 mm above it, which leaves no more
-  // gap round a pipe than the fit clearance does.
-  const flatTop = (r: number) => {
-    const t = r * Math.SQRT1_2;
-    const top = r + 0.3;
-    const u = r * Math.SQRT2 - top;
-    return keep(CrossSection.union([keep(CrossSection.circle(r, seg)), keep(new CrossSection([[[t, -t], [-t, -t], [-u, -top], [u, -top]]], 'NonZero'))]));
-  };
+  // A level socket or bore with its roof bridged flat just above the
+  // round. Print-up is -y.
+  const flatTop = (r: number) => keep(new CrossSection([flatTopOutline(r, seg).map(([u, v]) => [u, -v] as [number, number])], 'NonZero'));
   const alongZ = (cs: CrossSection, z0: number, z1: number) => keep(keep(Manifold.extrude(cs, z1 - z0)).translate([0, 0, z0]));
   // Cylinder or cone along y, from y0 (radius r0) to y1 > y0 (radius r1),
   // on the chamber's axis.

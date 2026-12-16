@@ -8,12 +8,13 @@
 // The outside follows the body's shape: a round tube for tube and web
 // bodies, a flat block for a slab, a square or rounded block for block
 // bodies. The bore uses the body's section, so a fitting printed in halves
-// or lying flat needs no support inside.
+// or lying flat needs no support inside. Each socket ends in a round seat
+// for the pipe, so the joints seal.
 
 import type { Manifold } from 'manifold-3d';
 import type { ManifoldToplevel } from './manifold';
 import type { Resolved } from '../model/derive';
-import { boreProfile } from './profile';
+import { boreProfile, flatTopOutline } from './profile';
 import { chamferedExtrude } from './flat';
 
 export function buildUBend(M: ManifoldToplevel, res: Resolved, keep: <T extends { delete(): void }>(m: T) => T): Manifold {
@@ -52,13 +53,19 @@ export function buildUBend(M: ManifoldToplevel, res: Resolved, keep: <T extends 
       const cone = (x: number) => keep(keep(keep(Manifold.cylinder(so - ro, so, ro, n)).rotate([-90, 0, 0])).translate([x, 0, 0]));
       parts.push(cone(0), cone(2 * R));
     }
+    // A tube thinner than the bend leaves a slot between the legs and a
+    // hole at the centre of the U. A web between the legs closes both.
+    const webTop = stub + Math.max(0, R - ro) + 0.5;
+    parts.push(keep(keep(Manifold.cube([2 * R, webTop + 0.5, 2 * b.wall], false)).translate([0, -0.5, -b.wall])));
     body = keep(Manifold.union(parts));
   } else {
     // Flat: a slab following the U, or a square or rounded block.
     const half = Math.max(so, ro);
     let outline;
     if (style === 'slab') {
-      const ring = keep(keep(keep(CrossSection.circle(R + so, n)).subtract(keep(CrossSection.circle(Math.max(0.01, R - so), n)))).translate([R, stub]));
+      // Open the middle of the U only where there is real room for it.
+      const disc = keep(CrossSection.circle(R + so, n));
+      const ring = keep((R - so > 1 ? keep(disc.subtract(keep(CrossSection.circle(R - so, n)))) : disc).translate([R, stub]));
       const upper = rect(-so - 1, stub, 2 * R + so + 1, stub + R + so + 1);
       outline = keep(CrossSection.union([rect(-so, -depth, so, stub + 0.01), rect(2 * R - so, -depth, 2 * R + so, stub + 0.01), keep(ring.intersect(upper))]));
     } else {
@@ -79,16 +86,29 @@ export function buildUBend(M: ManifoldToplevel, res: Resolved, keep: <T extends 
   // extrude runs along +z, so turn it to run along -y, then shift it.
   const straight = (cs: ReturnType<typeof CrossSection.circle>, x: number, y0: number, y1: number) =>
     keep(keep(keep(Manifold.extrude(cs, y1 - y0)).rotate([90, 0, 0])).translate([x, y1, 0]));
+  const circle = boreProfile('round', n).pts;
   const bore = profileCs(rb, bp.pts);
   // Revolving about the y axis sweeps the semicircle: the profile's radial
   // direction is u, and its apex direction v becomes +z.
   const bend = keep(keep(Manifold.revolve(profileCs(rb, bp.pts, R), n * 2, 180)).translate([R, stub, 0]));
-  // Sockets keep the full round inside a pointed roof, so the pipe fits.
-  const sock = profileCs(b.sockR, boreProfile(section, n).pts);
+  // The joints must seal, so nothing may run past the pipe from the bore
+  // to the socket mouth.
+  //  - The pipe's end rests on a seat. For the first `seat` of the bore it
+  //    is round and the pipe's own size, so the seat runs all the way
+  //    round. A pointed bore would reach out past the pipe's wall there.
+  //  - The socket is round where the fitting prints in halves, as on the
+  //    body. In one piece it lies level, where a round hole sags, so its
+  //    roof is bridged flat just above the round. A full pointed roof would
+  //    leave an open channel over the pipe.
+  const seat = Math.min(1.5, stub / 2);
+  const seatBore = profileCs(res.pipe.id_ / 2, circle);
+  const sock = d.split === 'halves' ? profileCs(b.sockR, circle) : profileCs(1, flatTopOutline(b.sockR, n));
   const cavities = [
     bend,
-    straight(bore, 0, -0.5, stub + 0.01),
-    straight(bore, 2 * R, -0.5, stub + 0.01),
+    straight(bore, 0, seat - 0.02, stub + 0.01),
+    straight(bore, 2 * R, seat - 0.02, stub + 0.01),
+    straight(seatBore, 0, -0.5, seat),
+    straight(seatBore, 2 * R, -0.5, seat),
     straight(sock, 0, -depth - 1, 0),
     straight(sock, 2 * R, -depth - 1, 0),
   ];
