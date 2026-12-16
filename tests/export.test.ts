@@ -230,7 +230,33 @@ describe('membrane blow tube', () => {
       clash: keep(body.m.intersect(ring.preview ?? keep(ring.m.translate([0, 0, ring.previewZ - body.previewZ])))).volume(),
       bottom: body.m.boundingBox().min[2],
       front: body.m.boundingBox().min[1],
-      halves: (body.printAs ?? []).map((h) => ({ bottom: h.m.boundingBox().min[2], pieces: h.m.decompose().length })),
+      printed: (body.printAs ?? []).map((h) => {
+        // Faces that overhang by more than about 49° and are not on the
+        // bed, split into level ones (bridges) and sloping ones.
+        const mesh = h.m.getMesh();
+        const P = mesh.vertProperties;
+        const T = mesh.triVerts;
+        const n = mesh.numProp;
+        let sloping = 0;
+        let level = 0;
+        for (let i = 0; i < T.length; i += 3) {
+          const [a, b, c] = [T[i] * n, T[i + 1] * n, T[i + 2] * n];
+          const u = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+          const v = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+          const cr = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+          const len = Math.hypot(cr[0], cr[1], cr[2]);
+          if (len < 1e-12) continue;
+          const nz = cr[2] / len;
+          const z = (P[a + 2] + P[b + 2] + P[c + 2]) / 3;
+          if (z < 0.05 || nz > -0.75) continue;
+          if (nz < -0.999) level += len / 2;
+          else sloping += len / 2;
+        }
+        const bb = h.m.boundingBox();
+        return { bottom: bb.min[2], top: bb.max[2], pieces: h.m.decompose().length, sloping, level };
+      }),
+      stub: mp.parts.find((p) => p.name === 'Mouthpiece joining tube'),
+      pipeTopZ: mp.pipeTopZ,
       mb: g.res.mouthpiece.membrane!,
       head: g.res.spec.head.find((h) => h.label === 'Nozzle')?.L,
       // Highest point inside the chamber's rim, facing up: the nozzle tip.
@@ -273,7 +299,7 @@ describe('membrane blow tube', () => {
     ['with pipe, flat tube', { pipeLengthMode: 'auto', blowTube: 'flat' }],
     ['no pipe, angled tube', { pipeLengthMode: 'none', blowTube: 'angled' }],
   ] as [string, Partial<Design>][]) {
-    it(`facing forwards, ${label}: one solid, two air paths, clear of the ring, prints in halves`, async () => {
+    it(`facing forwards, ${label}: one piece, printed rim up without supports`, async () => {
       const r = await mouthpiece({ ...base, exciter: 'membrane', membraneFacing: 'front', ...patch } as Design);
       expect(r.mb.facing).toBe('front');
       expect(r.pieces).toBe(1);
@@ -284,10 +310,20 @@ describe('membrane blow tube', () => {
       expect(r.front).toBeCloseTo(r.mb.yRim - r.mb.protrusion, 3);
       // The tuning model uses the bore as built.
       expect(r.head).toBeCloseTo(r.mb.nozzleLength, 6);
-      expect(r.halves.length).toBe(2);
-      for (const h of r.halves) {
-        expect(h.bottom).toBeCloseTo(0, 6);
-        expect(h.pieces).toBe(1);
+      // One printed piece, on its back, with the nozzle tip as its top.
+      expect(r.printed.length).toBe(1);
+      const p = r.printed[0];
+      expect(p.pieces).toBe(1);
+      expect(p.bottom).toBeCloseTo(0, 6);
+      // Nothing slopes out by more than 45° above the bed.
+      expect(p.sloping).toBeLessThan(1);
+      // With no pipe, a printed tube joins the sockets.
+      if (patch.pipeLengthMode === 'none') {
+        expect(r.stub).toBeDefined();
+        expect(r.mb.stub!.span).toBeCloseTo(2 * base.socketDepth, 6);
+        expect(r.pipeTopZ).toBeCloseTo(-base.socketDepth, 6);
+      } else {
+        expect(r.stub).toBeUndefined();
       }
     });
   }

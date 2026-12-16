@@ -51,13 +51,17 @@ export interface MouthpieceSpec {
     zFloor: number;
     /** 'front': the chamber faces -y; its axis is at height zc, its rim at
      *  y = yRim, the inside of its back wall at yBack. The bore rises at
-     *  y = 0 to zc, then turns forwards into the nozzle. */
+     *  y = 0 to zc, then turns forwards into the nozzle. It prints on its
+     *  back, rim uppermost. */
     facing: 'up' | 'front';
     zc: number;
     yRim: number;
     yBack: number;
     /** Length of the nozzle bore, outlet to tip, as built. */
     nozzleLength: number;
+    /** 'front' with no inlet pipe: a printed tube of the pipe's size joins
+     *  the mouthpiece socket to the body socket. `span` is the bore it adds. */
+    stub?: { r: number; boreR: number; length: number; span: number };
   };
 }
 
@@ -169,11 +173,18 @@ export function resolve(d: Design): Resolved {
   }
 
   // Mouthpiece and the bore inside it
-  const outlet: 'spigot' | 'socket' = usePipe ? 'socket' : 'spigot';
+  // A membrane facing forwards prints on its back, so its outlet lies level
+  // on the bed. A level spigot would not print round, so that mouthpiece
+  // always has a socket; with no inlet pipe, a short printed tube joins it
+  // to the body's socket.
+  const frontMembrane = d.exciter === 'membrane' && d.membraneFacing === 'front';
+  const stubJoin = frontMembrane && !usePipe;
+  const outlet: 'spigot' | 'socket' = usePipe || frontMembrane ? 'socket' : 'spigot';
   const sd = d.socketDepth;
   const outletOuterR = outlet === 'spigot' ? pipe.od / 2 - 0.05 : (pipe.od + d.clearance) / 2;
   const boreAtJoin = usePipe ? pipe.id_ / 2 : r0;
-  const outletBoreR = outlet === 'spigot' ? Math.min(boreAtJoin, outletOuterR - 1.2) : Math.min(boreAtJoin, outletOuterR - 0.01);
+  const stubR = pipe.od / 2 - 0.05;
+  const outletBoreR = outlet === 'spigot' || stubJoin ? Math.min(boreAtJoin, stubR - 1.2) : Math.min(boreAtJoin, outletOuterR - 0.01);
   const spigotLen = outlet === 'spigot' ? sd - 0.5 : 0;
   const head: HeadSegment[] = [];
   let baseCorrection = 0;
@@ -241,10 +252,15 @@ export function resolve(d: Design): Resolved {
     const zFloor = z0 + Math.max(2, chOuter > outletOuter + 0.01 ? chOuter - outletOuter : 0);
     // 'front': the chamber sits just above the outlet, in front of the riser.
     const zc = z0 + chOuter + 1;
-    const yBack = -(nozzleR + 1.6);
+    // The level bore behind the chamber has a flat-topped roof 0.3 mm above
+    // the round, and 1.6 mm of wall between that and the chamber.
+    const yBack = -(nozzleR + 0.3 + 1.6);
     const yRim = yBack - chamberDepth;
+    // The joining tube runs from the bottom of the body's socket to the
+    // bottom of the mouthpiece's.
+    const stub = stubJoin ? { r: stubR, boreR: outletBoreR, length: 2 * sd - 0.5, span: 2 * sd } : undefined;
     const nozzleLength = front
-      ? boreBelowZ0 + (zc - z0) + (-yRim + d.nozzleProtrusion)
+      ? (stub?.span ?? 0) + boreBelowZ0 + (zc - z0) + (-yRim + d.nozzleProtrusion)
       : boreBelowZ0 + (zFloor - z0) + base + chamberDepth + d.nozzleProtrusion;
     mp.membrane = {
       innerR,
@@ -262,6 +278,7 @@ export function resolve(d: Design): Resolved {
       yRim,
       yBack,
       nozzleLength,
+      stub,
     };
     if (!pipeThrough) {
       head.push({ L: nozzleLength, r0: outletBoreR, r1: outletBoreR, label: 'Nozzle' });
