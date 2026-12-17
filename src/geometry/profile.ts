@@ -22,3 +22,32 @@ export function boreProfile(shape: 'round' | 'lemon' | 'drop', n: number): { pts
   return { pts, scale: 1 / Math.sqrt(1 + (caps * extra) / Math.PI) };
 }
 
+
+/**
+ * A round hole that lies level when printed sags at the top. This outline
+ * is the round of radius r with a roof that rises at 45° from it and is
+ * bridged flat `rise` above it, apex towards +v. A pipe of radius r still
+ * fits, and the gap left over it is about what the fit clearance leaves.
+ */
+export function flatTopOutline(r: number, n: number, rise = 0.3): [number, number][] {
+  const pts: [number, number][] = [];
+  const q = Math.PI / 4;
+  const top = r + rise;
+  const corner = Math.atan2(top, r * Math.SQRT2 - top); // where the slope meets the flat
+  const angles: number[] = [];
+  for (let i = 0; i < n; i++) angles.push((2 * Math.PI * i) / n);
+  // Exact vertices at the roof's four corners.
+  angles.push(q, corner, Math.PI - corner, Math.PI - q);
+  angles.sort((a, b) => a - b);
+  let last = -1;
+  for (const phi of angles) {
+    if (phi - last < 1e-9) continue;
+    last = phi;
+    const s = Math.sin(phi);
+    const c = Math.cos(phi);
+    let rho = r;
+    if (phi > q && phi < Math.PI - q) rho = Math.min((r * Math.SQRT2) / (Math.abs(c) + s), top / s);
+    pts.push([rho * c, rho * s]);
+  }
+  return pts;
+}
